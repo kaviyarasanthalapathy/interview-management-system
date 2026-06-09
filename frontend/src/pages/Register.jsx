@@ -7,6 +7,15 @@ const Register = () => {
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [role, setRole] = useState('user'); // 'user', 'company', 'admin'
+    const [companyDetails, setCompanyDetails] = useState({
+        companyName: '',
+        website: '',
+        industry: '',
+        location: '',
+        contactNumber: '',
+        description: ''
+    });
     const [otp, setOtp] = useState(''); // For email verification
     const [step, setStep] = useState(1); // 1: Register, 2: Verify Email
     const [error, setError] = useState('');
@@ -36,11 +45,48 @@ const Register = () => {
         return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
     };
 
+    const calculatePasswordStrength = (pass) => {
+        if (!pass) return 0;
+        let score = 0;
+        if (pass.length >= 8) score++;
+        if (/[A-Z]/.test(pass)) score++;
+        if (/[a-z]/.test(pass)) score++;
+        if (/[0-9]/.test(pass)) score++;
+        if (/[^A-Za-z0-9]/.test(pass)) score++;
+
+        if (score <= 2) return 1; // Weak
+        if (score <= 4) return 2; // Medium
+        return 3; // Strong
+    };
+
+    const getStrengthConfig = (strength) => {
+        switch (strength) {
+            case 1: return { label: 'Weak', color: 'bg-red-500', width: 'w-1/3' };
+            case 2: return { label: 'Medium', color: 'bg-yellow-500', width: 'w-2/3' };
+            case 3: return { label: 'Strong', color: 'bg-green-500', width: 'w-full' };
+            default: return { label: '', color: 'bg-gray-200', width: 'w-0' };
+        }
+    };
+
+    const passwordStrength = calculatePasswordStrength(password);
+    const strengthConfig = getStrengthConfig(passwordStrength);
+
     const handleRegister = async (e) => {
         e.preventDefault();
         setLoading(true);
         try {
-            const res = await axios.post('/auth/register', { name, email, password });
+            const payload = {
+                name,
+                email,
+                password,
+                role,
+                companyDetails: role === 'company' ? companyDetails : undefined
+            };
+
+            // If admin, we can check passkey on frontend or backend. 
+            // For now, let's just pass role='admin'.
+
+            const res = await axios.post('/auth/register', payload);
             console.log(res.data);
             setStep(2);
             setTimer(300);
@@ -62,7 +108,16 @@ const Register = () => {
             if (res.data.token) {
                 localStorage.setItem('token', res.data.token);
                 localStorage.setItem('user', JSON.stringify(res.data.user));
-                navigate('/dashboard');
+
+                // Role-based redirection
+                const user = res.data.user;
+                if (user.role === 'admin') {
+                    navigate('/admin');
+                } else if (user.role === 'company') {
+                    navigate('/company-dashboard');
+                } else {
+                    navigate('/dashboard');
+                }
             } else {
                 navigate('/login');
             }
@@ -108,8 +163,28 @@ const Register = () => {
 
                 {step === 1 ? (
                     <form onSubmit={handleRegister} className="space-y-5">
+                        {/* Role Selection */}
+                        <div className="flex p-1 bg-gray-100 rounded-xl mb-6">
+                            <button
+                                type="button"
+                                onClick={() => setRole('user')}
+                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${role === 'user' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                Candidate
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setRole('company')}
+                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${role === 'company' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                Company
+                            </button>
+                        </div>
+
                         <div className="space-y-1">
-                            <label className="block text-sm font-medium text-gray-700">Full Name</label>
+                            <label className="block text-sm font-medium text-gray-700">
+                                {role === 'company' ? 'Contact Person Name' : 'Full Name'}
+                            </label>
                             <div className="relative">
                                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                     <User className="h-5 w-5 text-gray-400" />
@@ -140,6 +215,78 @@ const Register = () => {
                                 />
                             </div>
                         </div>
+
+                        {/* Company Specific Fields */}
+                        {role === 'company' && (
+                            <div className="space-y-4 animate-fadeIn border-l-2 border-blue-500 pl-4 py-1">
+                                <div className="space-y-1">
+                                    <label className="block text-sm font-medium text-gray-700">Company Name</label>
+                                    <input
+                                        type="text"
+                                        value={companyDetails.companyName}
+                                        onChange={(e) => setCompanyDetails({ ...companyDetails, companyName: e.target.value })}
+                                        className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all"
+                                        placeholder="TechFlow Solutions"
+                                        required
+                                    />
+                                </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-1">
+                                        <label className="block text-sm font-medium text-gray-700">Industry</label>
+                                        <input
+                                            type="text"
+                                            value={companyDetails.industry}
+                                            onChange={(e) => setCompanyDetails({ ...companyDetails, industry: e.target.value })}
+                                            className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all"
+                                            placeholder="Cloud, AI, etc."
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="block text-sm font-medium text-gray-700">Website</label>
+                                        <input
+                                            type="url"
+                                            value={companyDetails.website}
+                                            onChange={(e) => setCompanyDetails({ ...companyDetails, website: e.target.value })}
+                                            className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all"
+                                            placeholder="https://..."
+                                        />
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-1">
+                                        <label className="block text-sm font-medium text-gray-700">Location</label>
+                                        <input
+                                            type="text"
+                                            value={companyDetails.location}
+                                            onChange={(e) => setCompanyDetails({ ...companyDetails, location: e.target.value })}
+                                            className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all"
+                                            placeholder="e.g. London, UK"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label className="block text-sm font-medium text-gray-700">Contact Number</label>
+                                        <input
+                                            type="text"
+                                            value={companyDetails.contactNumber}
+                                            onChange={(e) => setCompanyDetails({ ...companyDetails, contactNumber: e.target.value })}
+                                            className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all"
+                                            placeholder="+1 234..."
+                                        />
+                                    </div>
+                                </div>
+                                <div className="space-y-1">
+                                    <label className="block text-sm font-medium text-gray-700">Company Description</label>
+                                    <textarea
+                                        value={companyDetails.description}
+                                        onChange={(e) => setCompanyDetails({ ...companyDetails, description: e.target.value })}
+                                        className="block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-blue-500 focus:ring-blue-500 sm:text-sm py-2.5 transition-all resize-none"
+                                        placeholder="Tell us about your company..."
+                                        rows="3"
+                                    ></textarea>
+                                </div>
+                            </div>
+                        )}
+
                         <div className="space-y-1">
                             <label className="block text-sm font-medium text-gray-700">Password</label>
                             <div className="relative">
@@ -155,6 +302,25 @@ const Register = () => {
                                     required
                                 />
                             </div>
+                            {password && (
+                                <div className="mt-2 space-y-1.5 animate-fadeIn">
+                                    <div className="flex justify-between items-center px-0.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">Security Strength</span>
+                                        <span className={`text-[10px] font-bold uppercase tracking-wider ${strengthConfig.color.replace('bg-', 'text-')}`}>
+                                            {strengthConfig.label}
+                                        </span>
+                                    </div>
+                                    <div className="h-1.5 w-full bg-gray-100 rounded-full overflow-hidden">
+                                        <div className={`h-full ${strengthConfig.color} ${strengthConfig.width} transition-all duration-500 ease-out shadow-sm`}></div>
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1 pt-1 opacity-40">
+                                        <div className={`h-1 rounded-full ${password.length >= 8 ? 'bg-blue-400' : 'bg-gray-200'}`}></div>
+                                        <div className={`h-1 rounded-full ${/[A-Z]/.test(password) ? 'bg-blue-400' : 'bg-gray-200'}`}></div>
+                                        <div className={`h-1 rounded-full ${/[0-9]/.test(password) ? 'bg-blue-400' : 'bg-gray-200'}`}></div>
+                                        <div className={`h-1 rounded-full ${/[^A-Za-z0-9]/.test(password) ? 'bg-blue-400' : 'bg-gray-200'}`}></div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
                         <button
                             type="submit"

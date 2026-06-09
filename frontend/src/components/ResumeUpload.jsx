@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { UploadCloud, CheckCircle, AlertCircle, FileText, Loader2, Search } from 'lucide-react';
+import { UploadCloud, CheckCircle, AlertCircle, FileText, Loader2, Search, Eye } from 'lucide-react';
 import axios from '../utils/axiosInstance';
 
-const ResumeUpload = ({ onUploadSuccess }) => {
+const ResumeUpload = ({ onUploadSuccess, existingResumeId }) => {
     const [file, setFile] = useState(null);
     const [uploading, setUploading] = useState(false);
     const [analyzing, setAnalyzing] = useState(false);
@@ -31,9 +31,7 @@ const ResumeUpload = ({ onUploadSuccess }) => {
         setError(null);
 
         try {
-            const res = await axios.post('/resumes/upload', formData, {
-                headers: { 'Content-Type': 'multipart/form-data' }
-            });
+            const res = await axios.post('/resumes/upload', formData);
 
             setResumeId(res.data.resumeId);
             setUploadSuccess(true);
@@ -42,7 +40,7 @@ const ResumeUpload = ({ onUploadSuccess }) => {
             await performAnalysis(res.data.resumeId);
         } catch (err) {
             console.error(err);
-            const msg = err.response?.data?.msg || "Upload failed. Please try again.";
+            const msg = err.response?.data?.error || err.response?.data?.msg || err.message || "Upload failed. Please try again.";
             setError(msg);
 
             if (msg.toLowerCase().includes('limit reached')) {
@@ -61,13 +59,27 @@ const ResumeUpload = ({ onUploadSuccess }) => {
 
         try {
             const res = await axios.post(`/resumes/analyze/${id}`);
-
             if (onUploadSuccess) {
                 onUploadSuccess(res.data);
             }
         } catch (err) {
             console.error(err);
-            setError(err.response?.data?.msg || "Analysis failed. Please try again.");
+            const statusCode = err.response?.status;
+            let errMsg = err.response?.data?.msg || err.message || "Analysis failed. Please try again.";
+
+            // Friendly messages for specific failure modes
+            if (statusCode === 422) {
+                errMsg = err.response?.data?.msg || "This PDF could not be read. It may be corrupted, scanned (image-only), or password-protected. Please try a different file or re-save it as a standard PDF.";
+            } else if (statusCode === 400) {
+                errMsg = err.response?.data?.msg || "No readable text found in this file. Try a text-based PDF or DOCX.";
+            } else if (statusCode === 500) {
+                errMsg = "Server error while analysing. The PDF may be non-standard. Try re-saving it or upload a DOCX instead.";
+            }
+
+            setError(errMsg);
+            // Reset so they can try a new file
+            setFile(null);
+            setUploadSuccess(false);
         } finally {
             setAnalyzing(false);
         }
@@ -78,6 +90,13 @@ const ResumeUpload = ({ onUploadSuccess }) => {
         await performAnalysis(resumeId);
     };
 
+    const handleViewPDF = () => {
+        const id = resumeId || existingResumeId;
+        if (id) {
+            window.open(`http://localhost:5000/api/resumes/download/${id}`, '_blank');
+        }
+    };
+
     return (
         <div className="w-full bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden transform transition-all">
             <div className="p-8">
@@ -86,7 +105,7 @@ const ResumeUpload = ({ onUploadSuccess }) => {
                 >
                     <input
                         type="file"
-                        accept=".pdf,.docx,.doc"
+                        accept=".pdf"
                         onChange={handleFileChange}
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                         disabled={uploading || analyzing}
@@ -124,7 +143,7 @@ const ResumeUpload = ({ onUploadSuccess }) => {
                                 <UploadCloud className="h-10 w-10 text-gray-400 group-hover:text-white transition-colors" />
                             </div>
                             <h4 className="text-gray-900 font-black text-xl mb-1">Upload Resume</h4>
-                            <p className="text-gray-400 text-sm font-medium tracking-tight">Drop your PDF or DOCX here</p>
+                            <p className="text-gray-400 text-sm font-medium tracking-tight">Drop your PDF here</p>
                         </div>
                     )}
                 </div>
@@ -174,6 +193,16 @@ const ResumeUpload = ({ onUploadSuccess }) => {
                         </>
                     )}
                 </button>
+
+                {(resumeId || existingResumeId) && (
+                    <button
+                        onClick={handleViewPDF}
+                        className="w-full mt-4 py-4 px-6 rounded-2xl font-black text-xs uppercase tracking-[0.2em] border-2 border-blue-100 text-blue-600 hover:bg-blue-50 transition-all duration-300 flex items-center justify-center transform active:scale-95"
+                    >
+                        <Eye className="h-5 w-5 mr-3 mb-0.5" />
+                        View PDF
+                    </button>
+                )}
             </div>
         </div>
     );

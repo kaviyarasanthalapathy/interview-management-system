@@ -7,15 +7,23 @@ module.exports = function (req, res, next) {
 
     // Check if not token
     if (!token) {
+        console.log(`[AUTH] No token found in request to ${req.originalUrl}`);
         return res.status(401).json({ msg: 'No token, authorization denied' });
     }
 
     // Verify token
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecretkey123');
+        const secret = process.env.JWT_SECRET || 'thalapathy-super-secret-2026-gomathi';
+        const decoded = jwt.verify(token, secret);
         req.user = decoded.user;
         next();
     } catch (err) {
-        res.status(401).json({ msg: 'Token is not valid' });
+        console.log(`[AUTH] Token verification failed for request to ${req.originalUrl}`);
+        console.log(`[AUTH] Error: ${err.message}`);
+        console.log(`[AUTH] Token prefix: ${token.substring(0, 15)}...`);
+        console.log(`[AUTH] Expected Secret prefix: ${(process.env.JWT_SECRET || 'thalapathy').substring(0, 5)}...`);
+
+        res.header('X-Auth-Error', err.message);
+        res.status(401).json({ msg: 'Token is not valid', error: err.message });
     }
 };

@@ -1,0 +1,7 @@
+Job: Frontend Developer | S: Active | A: true | H: ACTIVE
+Job: Backend Engineer | S: Active | A: true | H: ACTIVE
+Job: Full Stack Developer | S: Active | A: true | H: ACTIVE
+Job: data science | S: Active | A: true | H: ACTIVE
+Job: Mern stack | S: Active | A: true | H: ACTIVE
+Job: Test Vacancy Job | S: Active | A: true | H: CLOSED
+Job: Cloud Engineer (AWS/Azure/GCP) | S: Active | A: true | H: ACTIVE

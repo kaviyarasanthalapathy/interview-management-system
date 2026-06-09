@@ -6,6 +6,8 @@ import { Loader2, LogIn, Mail, Lock, Key, RefreshCw, Timer } from 'lucide-react'
 const Login = () => {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [role, setRole] = useState('user'); // 'user', 'company', 'admin'
+    const [adminPasskey, setAdminPasskey] = useState('');
     const [otp, setOtp] = useState('');
     const [step, setStep] = useState(1); // 1: Credentials, 2: OTP
     const [error, setError] = useState('');
@@ -13,7 +15,17 @@ const Login = () => {
     const [timer, setTimer] = useState(300);
     const [canResend, setCanResend] = useState(false);
     const [resendLoading, setResendLoading] = useState(false);
+    const [tempToken, setTempToken] = useState('');
     const navigate = useNavigate();
+
+    // Unified Device ID Logic
+    React.useEffect(() => {
+        let dId = localStorage.getItem('company_device_id');
+        if (!dId) {
+            dId = crypto.randomUUID();
+            localStorage.setItem('company_device_id', dId);
+        }
+    }, []);
 
     // Timer logic
     React.useEffect(() => {
@@ -24,9 +36,11 @@ const Login = () => {
             }, 1000);
         } else if (timer === 0) {
             setCanResend(true);
-            clearInterval(interval);
+            if (interval) clearInterval(interval);
         }
-        return () => clearInterval(interval);
+        return () => {
+            if (interval) clearInterval(interval);
+        };
     }, [step, timer]);
 
     const formatTime = (seconds) => {
@@ -38,14 +52,40 @@ const Login = () => {
     const handleLogin = async (e) => {
         e.preventDefault();
         setLoading(true);
+        setError('');
         try {
-            const res = await axios.post('/auth/login', { email, password });
-            console.log(res.data);
-            setStep(2);
-            setTimer(300);
-            setCanResend(false);
-            setError('');
+            const device_id = localStorage.getItem('company_device_id');
+            const url = role === 'company' ? '/auth/company/login' : '/auth/login';
+
+            const res = await axios.post(url, {
+                email: email.trim(),
+                password,
+                role,
+                adminPasskey: role === 'admin' ? adminPasskey : undefined,
+                device_id
+            });
+            console.log('Login Response:', res.data);
+
+            if (res.data.otp_required === false) {
+                // Direct Login (Trusted Device or Admin)
+                localStorage.setItem('token', res.data.token);
+                localStorage.setItem('user', JSON.stringify(res.data.user));
+
+                const user = res.data.user;
+                if (user.role === 'admin') navigate('/admin');
+                else if (user.role === 'company') navigate('/company-dashboard');
+                else navigate('/dashboard');
+                return;
+            }
+
+            if (res.data.otp_required) {
+                setTempToken(res.data.temp_token);
+                setStep(2);
+                setTimer(300);
+                setCanResend(false);
+            }
         } catch (err) {
+            console.error('Login Error:', err.response?.data);
             setError(err.response?.data?.msg || 'Login failed. Please check your credentials.');
         } finally {
             setLoading(false);
@@ -55,14 +95,39 @@ const Login = () => {
     const handleVerifyOtp = async (e) => {
         e.preventDefault();
         setLoading(true);
+        setError('');
         try {
-            const res = await axios.post('/auth/verify-login', { email, otp });
-            console.log(res.data);
+            let res;
+            if (role === 'company') {
+                res = await axios.post('/auth/company/verify-otp', {
+                    temp_token: tempToken,
+                    otp
+                });
+            } else {
+                res = await axios.post('/auth/verify-login', {
+                    email: email.trim(),
+                    otp,
+                    role,
+                    deviceName: navigator.userAgent.split(') ')[0].split(' (')[1] || 'Web Browser'
+                });
+            }
+
+            console.log('Verify Response:', res.data);
             localStorage.setItem('token', res.data.token);
             localStorage.setItem('user', JSON.stringify(res.data.user));
-            navigate('/dashboard');
+
+            // Persist the device ID if returned by backend (important for advanced trust)
+            if (res.data.deviceId) {
+                localStorage.setItem('company_device_id', res.data.deviceId);
+            }
+
+            const user = res.data.user;
+            if (user.role === 'admin') navigate('/admin');
+            else if (user.role === 'company') navigate('/company-dashboard');
+            else navigate('/dashboard');
         } catch (err) {
-            setError(err.response?.data?.msg || 'Invalid OTP. Please try again.');
+            console.error('Verify Error:', err.response?.data);
+            setError(err.response?.data?.msg || 'Invalid verification code. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -72,12 +137,12 @@ const Login = () => {
         setResendLoading(true);
         setError('');
         try {
-            await axios.post('/auth/resend-otp', { email });
+            await axios.post('/auth/resend-otp', { email: email.trim() });
             setTimer(300);
             setCanResend(false);
             setError('');
         } catch (err) {
-            setError(err.response?.data?.msg || 'Failed to resend OTP.');
+            setError(err.response?.data?.msg || 'Failed to resend code.');
         } finally {
             setResendLoading(false);
         }
@@ -102,6 +167,31 @@ const Login = () => {
 
                 {step === 1 ? (
                     <form onSubmit={handleLogin} className="space-y-5">
+                        {/* Role Selection */}
+                        <div className="flex p-1 bg-gray-100 rounded-xl mb-6">
+                            <button
+                                type="button"
+                                onClick={() => setRole('user')}
+                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${role === 'user' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                Candidate
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setRole('company')}
+                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${role === 'company' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                Company
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setRole('admin')}
+                                className={`flex-1 py-2 text-sm font-bold rounded-lg transition-all ${role === 'admin' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                            >
+                                Admin
+                            </button>
+                        </div>
+
                         <div className="space-y-1">
                             <label className="block text-sm font-medium text-gray-700">Email Address</label>
                             <div className="relative">
@@ -118,6 +208,7 @@ const Login = () => {
                                 />
                             </div>
                         </div>
+
                         <div className="space-y-1">
                             <label className="block text-sm font-medium text-gray-700">Password</label>
                             <div className="relative">
@@ -134,6 +225,28 @@ const Login = () => {
                                 />
                             </div>
                         </div>
+
+                        {/* Admin Passkey Field */}
+                        {role === 'admin' && (
+                            <div className="space-y-1 animate-fadeIn border-l-2 border-red-500 pl-4 py-1">
+                                <label className="block text-sm font-medium text-gray-700">Admin Passkey</label>
+                                <div className="relative">
+                                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                                        <Key className="h-5 w-5 text-gray-400" />
+                                    </div>
+                                    <input
+                                        type="password"
+                                        value={adminPasskey}
+                                        onChange={(e) => setAdminPasskey(e.target.value)}
+                                        className="pl-10 block w-full rounded-lg border-gray-300 bg-gray-50 focus:bg-white focus:border-red-500 focus:ring-red-500 sm:text-sm py-2.5 transition-all"
+                                        placeholder="••••••••"
+                                        required
+                                    />
+                                </div>
+                                <p className="text-[10px] text-gray-400 mt-1">Extra security layer for Admin accounts.</p>
+                            </div>
+                        )}
+
                         <button
                             type="submit"
                             disabled={loading}
@@ -203,7 +316,7 @@ const Login = () => {
                     </p>
                 </div>
             </div>
-        </div>
+        </div >
     );
 };
 

@@ -12,7 +12,19 @@ const OTPSchema = new mongoose.Schema({
     createdAt: {
         type: Date,
         default: Date.now,
-        expires: 300 // Expires in 5 minutes
+        expires: 600 // Increased to 10 minutes (600s) to allow for cooldowns
+    },
+    attempts: {
+        type: Number,
+        default: 0
+    },
+    resendCount: {
+        type: Number,
+        default: 0
+    },
+    lastResendAt: {
+        type: Date,
+        default: Date.now
     }
 });
 

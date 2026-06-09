@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { FileText, LogIn, UserPlus, Menu, X, LogOut, LayoutDashboard, User, ChevronDown, Settings, CreditCard } from 'lucide-react';
+import { FileText, LogIn, UserPlus, Menu, X, LogOut, LayoutDashboard, User, ChevronDown, Settings, CreditCard, LayoutList, Calendar, XCircle } from 'lucide-react';
 
 
 const Navbar = () => {
@@ -52,6 +52,8 @@ const Navbar = () => {
         return name.split(' ').map(n => n[0]).join('').toUpperCase().substring(0, 2);
     };
 
+    if (location.pathname.startsWith('/admin')) return null;
+
     return (
         <nav className="fixed w-full z-50 glass-nav transition-all duration-300">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -72,8 +74,8 @@ const Navbar = () => {
                         {isLoggedIn ? (
                             <div className="flex items-center space-x-4">
                                 <Link
-                                    to="/dashboard"
-                                    className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive('/dashboard')
+                                    to={user?.role === 'admin' ? '/admin' : user?.role === 'company' ? '/company-dashboard' : '/dashboard'}
+                                    className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive('/dashboard') || isActive('/company-dashboard') || isActive('/admin')
                                         ? 'text-blue-600 bg-blue-50'
                                         : 'text-gray-600 hover:text-blue-600 hover:bg-gray-50'
                                         }`}
@@ -83,6 +85,36 @@ const Navbar = () => {
                                         Dashboard
                                     </div>
                                 </Link>
+
+                                {user?.role === 'candidate' && (
+                                    <Link
+                                        to="/application-tracker"
+                                        className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive('/application-tracker')
+                                            ? 'text-indigo-600 bg-indigo-50'
+                                            : 'text-gray-600 hover:text-indigo-600 hover:bg-gray-50'
+                                            }`}
+                                    >
+                                        <div className="flex items-center font-semibold">
+                                            <LayoutList className="h-4 w-4 mr-1.5" />
+                                            Tracker
+                                        </div>
+                                    </Link>
+                                )}
+
+                                {user?.role === 'admin' && (
+                                    <Link
+                                        to="/admin"
+                                        className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${isActive('/admin')
+                                            ? 'text-purple-600 bg-purple-50'
+                                            : 'text-gray-600 hover:text-purple-600 hover:bg-gray-50'
+                                            }`}
+                                    >
+                                        <div className="flex items-center font-semibold">
+                                            <Settings className="h-4 w-4 mr-1.5" />
+                                            Admin
+                                        </div>
+                                    </Link>
+                                )}
 
                                 {/* Profile Dropdown */}
                                 <div className="relative" ref={dropdownRef}>
@@ -165,64 +197,66 @@ const Navbar = () => {
             </div>
 
             {/* Mobile Menu */}
-            {isOpen && (
-                <div className="md:hidden glass-nav border-t border-gray-100 animate-slideDown">
-                    <div className="px-4 pt-4 pb-6 space-y-2">
-                        {isLoggedIn ? (
-                            <>
-                                <div className="flex items-center px-3 py-4 border-b border-gray-50 mb-4 bg-gray-50/50 rounded-2xl">
-                                    <div className="h-12 w-12 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white text-lg font-bold shadow-lg shadow-blue-200 mr-4">
-                                        {getInitials(user?.name)}
+            {
+                isOpen && (
+                    <div className="md:hidden glass-nav border-t border-gray-100 animate-slideDown">
+                        <div className="px-4 pt-4 pb-6 space-y-2">
+                            {isLoggedIn ? (
+                                <>
+                                    <div className="flex items-center px-3 py-4 border-b border-gray-50 mb-4 bg-gray-50/50 rounded-2xl">
+                                        <div className="h-12 w-12 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white text-lg font-bold shadow-lg shadow-blue-200 mr-4">
+                                            {getInitials(user?.name)}
+                                        </div>
+                                        <div>
+                                            <p className="font-bold text-gray-900">{user?.name || 'User'}</p>
+                                            <p className="text-xs text-gray-500">{user?.email}</p>
+                                        </div>
                                     </div>
-                                    <div>
-                                        <p className="font-bold text-gray-900">{user?.name || 'User'}</p>
-                                        <p className="text-xs text-gray-500">{user?.email}</p>
-                                    </div>
+                                    <button
+                                        onClick={() => {
+                                            setIsOpen(false);
+                                            navigate('/profile');
+                                        }}
+                                        className="w-full flex items-center text-gray-600 hover:text-blue-600 px-3 py-3 rounded-xl text-base font-semibold hover:bg-blue-50 transition-colors"
+                                    >
+                                        <User className="h-5 w-5 mr-3" />
+                                        View Profile
+                                    </button>
+                                    <button
+                                        onClick={handleLogout}
+                                        className="w-full flex items-center text-red-600 px-3 py-3 rounded-xl text-base font-semibold hover:bg-red-50 transition-colors"
+                                    >
+                                        <LogOut className="h-5 w-5 mr-3" />
+                                        Logout
+                                    </button>
+                                </>
+                            ) : (
+                                <div className="flex flex-col space-y-3">
+                                    <Link
+                                        to="/login"
+                                        className="flex items-center justify-center text-gray-600 py-4 rounded-2xl text-base font-bold hover:bg-gray-50 transition-all border border-gray-100"
+                                        onClick={() => setIsOpen(false)}
+                                    >
+                                        <LogIn className="h-5 w-5 mr-2" />
+                                        Login
+                                    </Link>
+                                    <Link
+                                        to="/register"
+                                        className="flex items-center justify-center bg-blue-600 text-white py-4 rounded-2xl text-base font-bold shadow-lg shadow-blue-200 transition-all"
+                                        onClick={() => setIsOpen(false)}
+                                    >
+                                        <UserPlus className="h-5 w-5 mr-2" />
+                                        Get Started
+                                    </Link>
                                 </div>
-                                <button
-                                    onClick={() => {
-                                        setIsOpen(false);
-                                        navigate('/profile');
-                                    }}
-                                    className="w-full flex items-center text-gray-600 hover:text-blue-600 px-3 py-3 rounded-xl text-base font-semibold hover:bg-blue-50 transition-colors"
-                                >
-                                    <User className="h-5 w-5 mr-3" />
-                                    View Profile
-                                </button>
-                                <button
-                                    onClick={handleLogout}
-                                    className="w-full flex items-center text-red-600 px-3 py-3 rounded-xl text-base font-semibold hover:bg-red-50 transition-colors"
-                                >
-                                    <LogOut className="h-5 w-5 mr-3" />
-                                    Logout
-                                </button>
-                            </>
-                        ) : (
-                            <div className="flex flex-col space-y-3">
-                                <Link
-                                    to="/login"
-                                    className="flex items-center justify-center text-gray-600 py-4 rounded-2xl text-base font-bold hover:bg-gray-50 transition-all border border-gray-100"
-                                    onClick={() => setIsOpen(false)}
-                                >
-                                    <LogIn className="h-5 w-5 mr-2" />
-                                    Login
-                                </Link>
-                                <Link
-                                    to="/register"
-                                    className="flex items-center justify-center bg-blue-600 text-white py-4 rounded-2xl text-base font-bold shadow-lg shadow-blue-200 transition-all"
-                                    onClick={() => setIsOpen(false)}
-                                >
-                                    <UserPlus className="h-5 w-5 mr-2" />
-                                    Get Started
-                                </Link>
-                            </div>
-                        )}
+                            )}
+                        </div>
                     </div>
-                </div>
-            )}
+                )
+            }
 
 
-        </nav>
+        </nav >
     );
 };
 

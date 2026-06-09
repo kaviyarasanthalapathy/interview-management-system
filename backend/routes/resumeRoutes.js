@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
 const optionalAuth = require('../middleware/optionalAuth');
-const { uploadResume, getUserResumes, analyzeResume, getResumeDetails } = require('../controllers/resumeController');
+const { uploadResume, getUserResumes, analyzeResume, getResumeDetails, downloadResume } = require('../controllers/resumeController');
 
 // @route   POST api/resumes/upload
 // @desc    Upload resume
@@ -23,5 +23,10 @@ router.get('/user', auth, getUserResumes);
 // @desc    Get resume details with matching history
 // @access  Public (Optional Auth)
 router.get('/:id', optionalAuth, getResumeDetails);
+
+// @route   GET api/resumes/download/:id
+// @desc    Download/View resume file
+// @access  Public
+router.get('/download/:id', downloadResume);
 
 module.exports = router;

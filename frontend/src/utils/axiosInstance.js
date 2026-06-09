@@ -1,8 +1,9 @@
 import axios from 'axios';
 
 const instance = axios.create({
-    baseURL: 'http://localhost:5000/api',
+    baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
     timeout: 30000, // 30 seconds
+    withCredentials: true,
 });
 
 // Add a request interceptor to attach token
@@ -25,8 +26,13 @@ instance.interceptors.response.use(
     (error) => {
         if (!error.response) {
             console.error('Network Error: Server unreachable.');
+            // This is a network error (server is down or CORS issue or offline)
+            error.message = 'Server is currently unavailable. Please ensure the backend is running and try again.';
         } else if (error.response.status === 401) {
-            // Optional: Handle unauthorized globally
+            // Unauthorized - Clear token and redirect to login
+            localStorage.removeItem('token');
+            localStorage.removeItem('user');
+            window.location.href = '/login';
         }
         return Promise.reject(error);
     }

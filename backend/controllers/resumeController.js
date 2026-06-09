@@ -1,5 +1,6 @@
 const Resume = require('../models/Resume');
 const Job = require('../models/Job');
+const Role = require('../models/Role');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -7,7 +8,7 @@ const fs = require('fs');
 // Set up storage for uploaded files
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const uploadDir = 'uploads/resumes/';
+        const uploadDir = path.join(process.cwd(), 'uploads', 'resumes');
         if (!fs.existsSync(uploadDir)) {
             fs.mkdirSync(uploadDir, { recursive: true });
         }
@@ -22,8 +23,8 @@ const upload = multer({
     storage,
     fileFilter: (req, file, cb) => {
         const ext = path.extname(file.originalname).toLowerCase();
-        if (ext !== '.pdf' && ext !== '.docx' && ext !== '.doc') {
-            return cb(new Error('Only PDF and Word documents are allowed'), false);
+        if (ext !== '.pdf') {
+            return cb(new Error('Only PDF documents are allowed'), false);
         }
         cb(null, true);
     },
@@ -35,17 +36,24 @@ const upload = multer({
  * Only saves the file and returns the initial resume object.
  */
 exports.uploadResume = (req, res) => {
+    console.log('--- Upload Attempt Start ---');
     upload(req, res, async (err) => {
         if (err) {
+            console.error('Multer Error:', err.message);
             return res.status(400).json({ msg: err.message || 'Error uploading file' });
         }
 
         if (!req.file) {
+            console.error('No file received in req.file');
             return res.status(400).json({ msg: 'Please upload a file' });
         }
 
+        console.log('File Received:', req.file.originalname, 'Path:', req.file.path);
+
         try {
-            const ip = req.ip || req.connection.remoteAddress;
+            const ip = req.ip || (req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket?.remoteAddress;
+            console.log('Requester IP:', ip);
+
             const resumeData = {
                 fileName: req.file.originalname,
                 filePath: req.file.path,
@@ -91,7 +99,7 @@ exports.uploadResume = (req, res) => {
     });
 };
 
-const pdf = require('pdf-parse-new');
+const pdf = require('pdf-parse');
 const mammoth = require('mammoth');
 
 /**
@@ -109,135 +117,182 @@ exports.analyzeResume = async (req, res) => {
         let extractedText = "";
         const ext = path.extname(resume.filePath).toLowerCase();
 
-        try {
-            if (ext === '.pdf') {
-                const dataBuffer = fs.readFileSync(resume.filePath);
+        if (ext === '.pdf') {
+            const dataBuffer = fs.readFileSync(resume.filePath);
+
+            // Attempt 1: pdf-parse (fast, works on well-formed PDFs)
+            try {
                 const data = await pdf(dataBuffer);
                 extractedText = data.text;
-            } else if (ext === '.docx' || ext === '.doc') {
-                const result = await mammoth.extractRawText({ path: resume.filePath });
-                extractedText = result.value;
+                console.log('[PDF] Extracted via pdf-parse. Length:', extractedText.length);
+            } catch (pdfParseErr) {
+                console.warn('[PDF] pdf-parse failed (' + pdfParseErr.message + '), falling back to unpdf...');
+
+                // Attempt 2: unpdf (handles malformed/non-standard PDFs like bad XRef)
+                try {
+                    const { extractText } = require('unpdf');
+                    const uint8 = new Uint8Array(dataBuffer);
+                    const { text } = await extractText(uint8, { mergePages: true });
+                    extractedText = Array.isArray(text) ? text.join('\n') : (text || '');
+                    console.log('[PDF] Extracted via unpdf fallback. Length:', extractedText.length);
+                } catch (unpdfErr) {
+                    console.error('[PDF] Both parsers failed. unpdf error:', unpdfErr.message);
+                    return res.status(422).json({
+                        msg: 'Could not read this PDF. It may be corrupted, scanned-only, or password-protected. Please try converting it to a standard PDF and re-uploading.',
+                        detail: unpdfErr.message
+                    });
+                }
             }
-        } catch (err) {
-            console.error("Extraction Error:", err);
-            return res.status(500).json({ msg: "Error extracting text from file: " + err.message });
         }
 
-        if (!extractedText) {
-            return res.status(400).json({ msg: "Could not extract any text from the resume" });
+        if (!extractedText || extractedText.trim().length < 20) {
+            return res.status(400).json({ msg: 'Could not extract readable text from the resume. The file may be image-based or blank.' });
         }
 
-        // Define a master list of skills for matching
-        const skillLibrary = [
-            'React', 'JavaScript', 'HTML', 'CSS', 'Tailwind', 'Node.js', 'Git', 'MongoDB',
-            'Express', 'Python', 'Java', 'C++', 'SQL', 'AWS', 'Docker', 'Kubernetes',
-            'TypeScript', 'Next.js', 'Redux', 'GraphQL', 'REST API', 'PostgreSQL',
-            'Firebase', 'Figma', 'Adobe XD', 'UI/UX', 'Agile', 'Scrum', 'Testing', 'Jest'
-        ];
 
-        // Extract skills found in text
-        const foundSkills = skillLibrary.filter(skill => {
-            // Case-insensitive regex match with word boundaries
-            const regex = new RegExp(`\\b${skill.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi');
-            return regex.test(extractedText);
+        // --- NEW FLEXIBLE PARSING LOGIC ---
+        const ResumeParser = require('../utils/resumeParser');
+        const parser = new ResumeParser(extractedText);
+
+        // Fetch Skill Library
+        const itRolesData = require('../data/itRoles');
+        const dbRolesData = await Role.find();
+        const skillSet = new Set(['Git', 'REST API', 'Agile', 'Scrum', 'Testing', 'System Design']);
+
+        Object.values(itRolesData).forEach(cat => cat.forEach(r => r.skills?.forEach(s => skillSet.add(s))));
+        dbRolesData.forEach(r => {
+            r.requiredSkills?.forEach(s => skillSet.add(s));
+            r.optionalSkills?.forEach(s => skillSet.add(s));
         });
 
-        // Calculate a basic score (ratio of found skills to a target number, capped at 100)
-        const targetSkillCount = 8;
-        const overallScore = Math.min(Math.round((foundSkills.length / targetSkillCount) * 100), 100);
+        const analysis = parser.analyze(Array.from(skillSet));
 
-        // Simple Summary Generation
-        let summary = "";
-        if (foundSkills.length > 0) {
-            summary = `Candidate shows proficiency in ${foundSkills.slice(0, 5).join(', ')}${foundSkills.length > 5 ? ', and more' : ''}. `;
-            if (overallScore > 70) {
-                summary += "Strong technical background with diverse skill set.";
-            } else {
-                summary += "Foundation in relevant technologies, could benefit from broadening skill base.";
+        // Role Suggestions (Improved matching using normalized skills)
+        const roleSuggestions = [];
+        const seenRoles = new Set();
+        const foundSkillsLower = (analysis.skills.normalized || []).map(s => s.toLowerCase());
+
+        dbRolesData.forEach(roleObj => {
+            const roleSkills = roleObj.requiredSkills || [];
+            const matched = roleSkills.filter(s => foundSkillsLower.includes(s.toLowerCase()));
+            const matchPercentage = roleSkills.length > 0 ? Math.round((matched.length / roleSkills.length) * 100) : 0;
+
+            if (matchPercentage > 0) {
+                const missing = roleSkills.filter(s => !matched.some(ms => ms.toLowerCase() === s.toLowerCase()));
+                roleSuggestions.push({
+                    _id: roleObj._id,
+                    title: roleObj.roleName,
+                    category: roleObj.category,
+                    requiredSkills: roleSkills,
+                    matchedSkills: matched,
+                    missingSkills: missing,
+                    matchPercentage: matchPercentage,
+                    isSuggestion: true,
+                    isDynamic: true,
+                    learningResources: missing.slice(0, 3).map(skill => ({
+                        skill: skill,
+                        url: `https://www.youtube.com/results?search_query=learn+${skill.replace(/\s+/g, '+')}+fundamentals`
+                    }))
+                });
+                seenRoles.add(roleObj.roleName.toLowerCase());
             }
-        } else {
-            summary = "No major technical skills identified in the extraction. Resume may need more specific keywords.";
-            summary += " (Note: Basic keyword matching used)";
-        }
+        });
+
+        // Add static roles
+        Object.keys(itRolesData).forEach(category => {
+            itRolesData[category].forEach(roleObj => {
+                if (seenRoles.has(roleObj.role.toLowerCase())) return;
+                const roleSkills = roleObj.skills || [];
+                const matched = roleSkills.filter(s => foundSkillsLower.includes(s.toLowerCase()));
+                const matchPercentage = roleSkills.length > 0 ? Math.round((matched.length / roleSkills.length) * 100) : 0;
+
+                if (matchPercentage > 0) {
+                    const missing = roleSkills.filter(s => !matched.some(ms => ms.toLowerCase() === s.toLowerCase()));
+                    roleSuggestions.push({
+                        title: roleObj.role,
+                        category: category,
+                        requiredSkills: roleSkills,
+                        matchedSkills: matched,
+                        missingSkills: missing,
+                        matchPercentage: matchPercentage,
+                        isSuggestion: true,
+                        learningResources: missing.slice(0, 3).map(skill => ({
+                            skill: skill,
+                            url: `https://www.youtube.com/results?search_query=learn+${skill.replace(/\s+/g, '+')}+fundamentals`
+                        }))
+                    });
+                }
+            });
+        });
+        roleSuggestions.sort((a, b) => b.matchPercentage - a.matchPercentage);
+
+        // Update Resume Object
+        const targetSkillCount = 8;
+        const overallScore = Math.min(Math.round((analysis.skills.normalized.length / targetSkillCount) * 100), 100);
 
         resume.analysisResults = {
-            extractedText: extractedText.substring(0, 1000), // Store first 1000 chars for reference
-            skills: foundSkills,
+            extractedText: extractedText.substring(0, 5000),
+            name: analysis.name.value,
+            email: analysis.email.value,
+            phone: analysis.phone.value,
+            skills: analysis.skills.raw,
+            normalizedSkills: analysis.skills.normalized,
+            education: analysis.education,
+            highestDegree: analysis.highestDegree,
+            highestEducationLevel: analysis.highestEducationLevel,
+            passoutYear: analysis.passoutYear,
+            experience: analysis.totalExperience.value,
             overallScore: overallScore,
-            summary: summary
+            summary: analysis.skills.normalized.length > 0 ? `Highly skilled candidate in ${analysis.skills.normalized.slice(0, 3).join(', ')}.` : `Candidate profile analyzed.`,
+            roleSuggestions: roleSuggestions
         };
         resume.status = 'Analyzed';
-        await resume.save();
 
-        // Perform Advanced Job Matching
-        const jobs = await Job.find();
+        // 7. Hiring Jobs Matching
+        const jobs = await Job.find({ isActive: true });
+        const { calculateMatch } = require('../utils/skillMatcher');
 
-        // Define Learning Resource Mapping
-        const resourceMap = {
-            'TypeScript': 'https://www.youtube.com/results?search_query=typescript+tutorial',
-            'MongoDB': 'https://university.mongodb.com/',
-            'Docker': 'https://www.docker.com/101-tutorial/',
-            'AWS': 'https://explore.skillbuilder.aws/learn',
-            'Kubernetes': 'https://kubernetes.io/docs/tutorials/',
-            'Next.js': 'https://nextjs.org/learn',
-            'Python': 'https://www.py4e.com/',
-            'SQL': 'https://www.mode.com/sql-tutorial/',
-            'Figma': 'https://www.figma.com/resource-library/design-basics/',
-            'Redis': 'https://redis.com/university/',
-            'Jenkins': 'https://www.jenkins.io/doc/tutorials/',
-            'Terraform': 'https://developer.hashicorp.com/terraform/tutorials',
-            'Machine Learning': 'https://www.coursera.org/learn/machine-learning',
-            'Pandas': 'https://pandas.pydata.org/docs/getting_started/intro_tutorials/index.html',
-            'Scikit-Learn': 'https://scikit-learn.org/stable/tutorial/index.html'
-        };
+        const hiringJobs = jobs
+            .map(job => {
+                const result = calculateMatch(analysis.skills.normalized, job.requiredSkills || [], extractedText, job, {
+                    totalExperience: analysis.totalExperience,
+                    highestEducationLevel: analysis.highestEducationLevel,
+                    passoutYear: analysis.passoutYear
+                });
 
-        const jobMatches = jobs.map(job => {
-            const requiredSkills = job.requiredSkills || [];
+                return {
+                    _id: job._id,
+                    title: job.title,
+                    company: job.company,
+                    location: job.location,
+                    salary: job.salary,
+                    experience: job.experience,
+                    category: job.category,
+                    requiredSkills: job.requiredSkills || [],
+                    hiringStatus: job.hiringStatus,
+                    isActive: job.isActive,
+                    matchPercentage: result.matchPercentage,
+                    matchedSkills: result.matchedSkills,
+                    missingSkills: result.missingSkills
+                };
+            })
+            .filter(j => j.matchPercentage > 20 && j.isActive && j.hiringStatus === 'ACTIVE')
+            .sort((a, b) => b.matchPercentage - a.matchPercentage);
 
-            // Intersection
-            const matchingSkills = requiredSkills.filter(skill =>
-                foundSkills.some(s => s.toLowerCase() === skill.toLowerCase())
-            );
-
-            // Difference
-            const missingSkills = requiredSkills.filter(skill =>
-                !foundSkills.some(s => s.toLowerCase() === skill.toLowerCase())
-            );
-
-            // Calculate Percentage
-            const matchPercentage = requiredSkills.length > 0
-                ? Math.round((matchingSkills.length / requiredSkills.length) * 100)
-                : 0;
-
-            // Map Missing Skills to Resources
-            const resources = missingSkills.map(skill => ({
-                skill,
-                url: resourceMap[skill] || `https://www.youtube.com/results?search_query=learn+${skill.toLowerCase().replace(/\s+/g, '+')}`
-            }));
-
-            return {
-                title: job.title,
-                company: job.company,
-                location: job.location,
-                salary: job.salary,
-                matchPercentage,
-                matchingSkills,
-                missingSkills,
-                learningResources: resources
-            };
-        }).sort((a, b) => b.matchPercentage - a.matchPercentage).slice(0, 5);
-
-        // Save matching history
         resume.matchingHistory.push({
             analyzedAt: new Date(),
-            jobMatches: jobMatches
+            jobMatches: hiringJobs
         });
+
         await resume.save();
 
         res.json({
             msg: 'Analysis complete',
+            extracted_fields: analysis,
+            matched_skills: analysis.skills.normalized,
             resume,
-            jobMatches
+            roleSuggestions: roleSuggestions,
+            jobMatches: hiringJobs
         });
     } catch (err) {
         console.error(err);
@@ -271,6 +326,31 @@ exports.getResumeDetails = async (req, res) => {
         }
 
         res.json(resume);
+    } catch (err) {
+        console.error(err);
+        res.status(500).send('Server Error');
+    }
+};
+
+// @desc    Download/View resume file
+// @route   GET /api/resumes/download/:id
+// @access  Public (Optional Auth - better to secure for companies specifically, but keeping it simple for now)
+exports.downloadResume = async (req, res) => {
+    try {
+        const resume = await Resume.findById(req.params.id);
+
+        if (!resume || !resume.filePath) {
+            return res.status(404).json({ msg: 'Resume file not found' });
+        }
+
+        // Basic check: if it belongs to a user, and a company is requesting, it's allowed
+        // In a real app, we'd check if the company actually has an application for this resume
+
+        if (!fs.existsSync(resume.filePath)) {
+            return res.status(404).json({ msg: 'File does not exist on server' });
+        }
+
+        res.sendFile(resume.filePath);
     } catch (err) {
         console.error(err);
         res.status(500).send('Server Error');

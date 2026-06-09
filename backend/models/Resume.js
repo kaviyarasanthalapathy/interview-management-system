@@ -19,11 +19,19 @@ const ResumeSchema = new mongoose.Schema({
     ipAddress: String, // Track guest uploads
     analysisResults: {
         extractedText: String,
-        skills: [String],
         name: String,
         email: String,
+        phone: String,
+        skills: [String],
+        normalizedSkills: [String],
+        education: [mongoose.Schema.Types.Mixed],
+        highestDegree: String,
+        highestEducationLevel: String,
+        passoutYear: String,
+        experience: String,
         overallScore: Number,
-        summary: String
+        summary: String,
+        roleSuggestions: [mongoose.Schema.Types.Mixed]
     },
     matchingHistory: [{
         analyzedAt: {

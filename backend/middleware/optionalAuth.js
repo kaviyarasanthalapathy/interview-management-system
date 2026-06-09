@@ -10,7 +10,7 @@ module.exports = function (req, res, next) {
     }
 
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'supersecretkey123');
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'thalapathy-super-secret-2026-gomathi');
         req.user = decoded.user;
         next();
     } catch (err) {
